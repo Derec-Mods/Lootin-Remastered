@@ -150,9 +150,11 @@ public class ChestEvents extends BaseListener {
         if (!plugin.getConfig().getBoolean(LConstants.PREVENT_HOPPER_EXTRACTION, true)) {
             return;
         }
-        InventoryHolder sourceHolder = e.getSource().getHolder();
+        // These checks only read, so skip the block state snapshots on Paper: a snapshot copies every item in the container.
+        boolean paper = plugin.isRunningPaper;
+        InventoryHolder sourceHolder = paper ? e.getSource().getHolder(false) : e.getSource().getHolder();
         if (sourceHolder instanceof DoubleChest doubleChest) {
-            if (doubleChest.getLeftSide() instanceof Chest left) {
+            if ((paper ? doubleChest.getLeftSide(false) : doubleChest.getLeftSide()) instanceof Chest left) {
                 if (plugin.isBlackListWorld(left.getWorld())) {
                     return;
                 }
@@ -162,7 +164,7 @@ public class ChestEvents extends BaseListener {
                     return;
                 }
             }
-            if (doubleChest.getRightSide() instanceof Chest right) {
+            if ((paper ? doubleChest.getRightSide(false) : doubleChest.getRightSide()) instanceof Chest right) {
                 if (plugin.isBlackListWorld(right.getWorld())) {
                     return;
                 }

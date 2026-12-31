@@ -39,10 +39,15 @@ public class LootinGui implements InventoryHolder {
     protected Lootable lootable;
     protected boolean isBlock;
     protected boolean isDoubleChest;
+    protected boolean readOnly;
 
     protected List<ItemStack> overrideItems;
 
     public LootinGui(Player player, ContainerType type, Lootable lootable, @Nullable List<ItemStack> overrideItems){
+        this(player, type, lootable, overrideItems, false);
+    }
+
+    public LootinGui(Player player, ContainerType type, Lootable lootable, @Nullable List<ItemStack> overrideItems, boolean readOnly){
         this.player = player;
         this.type = type;
         this.plugin = Lootin.getPlugin();
@@ -50,11 +55,23 @@ public class LootinGui implements InventoryHolder {
         this.lootable = lootable;
         this.isBlock = lootable instanceof BlockState;
         this.isDoubleChest = isBlock && ChestUtils.isDoubleChest((BlockState) lootable);
+        this.readOnly = readOnly;
         this.inventory = Bukkit.createInventory(this, type.getSlots(),type.getTitle(player));
     }
 
 
     public void open(){
+        if(readOnly){
+            if(overrideItems == null) return;
+            ItemStack[] items = new ItemStack[inventory.getSize()];
+            int limit = Math.min(overrideItems.size(), items.length);
+            for(int i = 0; i < limit; i++){
+                items[i] = overrideItems.get(i);
+            }
+            inventory.setContents(items);
+            player.openInventory(inventory);
+            return;
+        }
         List<ItemStack> contents = ChestUtils.getContainerItems(!isBlock ? ((Entity)lootable) : null, isBlock ? ((BlockState)lootable) : null, type, player);
         if(contents != null && overrideItems == null) inventory.setContents(contents.toArray(new ItemStack[0]));
         else if(overrideItems != null) inventory.setContents(overrideItems.toArray(new ItemStack[0]));
@@ -93,6 +110,9 @@ public class LootinGui implements InventoryHolder {
 
 
     public void close(){
+        if(readOnly){
+            return;
+        }
         List<ItemStack> contents = Arrays.asList(inventory.getContents());
         if(contents != null){
             ChestUtils.setContainerItems(!isBlock ? ((Entity)lootable) : null, isBlock ? ((BlockState)lootable) : null, type, contents, player.getUniqueId().toString());
@@ -129,6 +149,10 @@ public class LootinGui implements InventoryHolder {
     }
 
     public void handleClickEvents(InventoryClickEvent e){
+        if(readOnly){
+            e.setCancelled(true);
+            return;
+        }
         if(plugin.getConfig().getBoolean(LConstants.PREVENT_ITEM_FILLING_ENABLED)){
             if(player.hasPermission("lootin.preventfilling.bypass")) return;
             Inventory inv = e.getClickedInventory();
@@ -158,6 +182,10 @@ public class LootinGui implements InventoryHolder {
     }
 
     public void handleDragEvents(InventoryDragEvent e){
+        if(readOnly){
+            e.setCancelled(true);
+            return;
+        }
         if(plugin.getConfig().getBoolean(LConstants.PREVENT_ITEM_FILLING_ENABLED)){
             if(player.hasPermission("lootin.preventfilling.bypass")) return;
             for(int i : e.getRawSlots()){
@@ -201,5 +229,9 @@ public class LootinGui implements InventoryHolder {
 
     public void setInventory(Inventory inventory) {
         this.inventory = inventory;
+    }
+
+    public boolean isReadOnly() {
+        return readOnly;
     }
 }

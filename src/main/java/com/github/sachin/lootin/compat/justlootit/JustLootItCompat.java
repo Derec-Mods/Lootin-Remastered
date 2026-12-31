@@ -5,7 +5,9 @@ import com.github.sachin.lootin.utils.ChestUtils;
 import com.github.sachin.lootin.utils.ContainerType;
 import com.github.sachin.lootin.utils.LConstants;
 import com.github.sachin.lootin.utils.MessageUtils;
+import com.github.sachin.lootin.utils.cooldown.Cooldown;
 import org.bukkit.Bukkit;
+import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.NamespacedKey;
 import org.bukkit.World;
@@ -107,6 +109,19 @@ public class JustLootItCompat {
         PersistentDataContainer pdc = holder.getPersistentDataContainer();
         if (!isJLIContainer(pdc)) {
             return false;
+        }
+        if (player.getGameMode() == GameMode.SPECTATOR) {
+            Lootin plugin = Lootin.getPlugin();
+            if (plugin.interactCooldown != null) {
+                Cooldown cooldown = plugin.interactCooldown.get(player.getUniqueId());
+                if (cooldown.isTriggerable()) {
+                    cooldown.trigger();
+                    MessageUtils.sendSpectatorCantOpen(player);
+                }
+            } else {
+                MessageUtils.sendSpectatorCantOpen(player);
+            }
+            return true;
         }
         if (isConverting(location)) {
             MessageUtils.sendActionBarStatic(player, MessageUtils.getMessageStatic(LConstants.CONVERTING_FROM_JUSTLOOTIT, player));

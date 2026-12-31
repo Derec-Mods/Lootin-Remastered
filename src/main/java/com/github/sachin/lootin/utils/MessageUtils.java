@@ -89,4 +89,29 @@ public class MessageUtils {
         }
         player.sendMessage(message);
     }
+
+    /**
+     * Send the vanilla spectator ungenerated-loot action bar message ("Unable to open. Loot not generated yet.").
+     */
+    public static void sendSpectatorCantOpen(Player player) {
+        if (player == null) return;
+        try {
+            player.sendActionBar(net.kyori.adventure.text.Component.translatable(
+                    "container.spectatorCantOpen",
+                    net.kyori.adventure.text.format.NamedTextColor.RED
+            ));
+            return;
+        } catch (NoClassDefFoundError | NoSuchMethodError ignored) {
+            // fall back for non-Paper servers
+        }
+        try {
+            net.md_5.bungee.api.chat.TranslatableComponent tc = new net.md_5.bungee.api.chat.TranslatableComponent("container.spectatorCantOpen");
+            tc.setColor(net.md_5.bungee.api.ChatColor.RED);
+            player.spigot().sendMessage(net.md_5.bungee.api.ChatMessageType.ACTION_BAR, tc);
+            return;
+        } catch (Throwable ignored) {
+            // final fallback
+        }
+        sendActionBar(player, ChatColor.RED + "Unable to open. Loot not generated yet.");
+    }
 }

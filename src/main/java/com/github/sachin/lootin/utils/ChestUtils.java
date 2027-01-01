@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.UUID;
 
 import com.github.sachin.lootin.Lootin;
 import com.github.sachin.lootin.api.LootinInventoryOpenEvent;
@@ -428,14 +429,20 @@ public class ChestUtils{
         if(isSurvivalPlaced(lootable)) return false;
         ContainerType containerType = ChestUtils.getContainerType(lootable);
         if(containerType==null) return false;
+
+        if(player.getGameMode() == GameMode.SPECTATOR){
+            if(!ChestUtils.isLootinContainer(lootable,containerType) && overrideItems == null) return false;
+            return openSpectatorLootinInventory(lootable, player, containerType, overrideItems);
+        }
+
+        if(player.isSneaking()) return false;
+
         LootTable lootTable = lootable.getLootTable();
         if(lootTable != null){
             if(plugin.isBlackListedLootable(lootTable,player.getWorld())) return false;
             ChestUtils.setLootinContainer(lootable,containerType);
         }
         if(!ChestUtils.isLootinContainer(lootable,containerType) && overrideItems == null) return false;
-
-        if (player.isSneaking() || player.getGameMode() == GameMode.SPECTATOR) return false;
 
         Cooldown cooldown = plugin.interactCooldown.get(player.getUniqueId());
         if (!cooldown.isTriggerable()) return false;
@@ -454,6 +461,126 @@ public class ChestUtils{
         }
         new LootinGui(player,containerType,lootable,overrideItems).open();
         return true;
+    }
+
+    private static boolean openSpectatorLootinInventory(Lootable lootable, Player player, ContainerType containerType, @Nullable List<ItemStack> overrideItems) {
+        Lootin plugin = Lootin.getPlugin();
+        if (plugin.interactCooldown != null) {
+            Cooldown cooldown = plugin.interactCooldown.get(player.getUniqueId());
+            if (!cooldown.isTriggerable()) return true;
+            cooldown.trigger();
+        }
+        List<ItemStack> items = overrideItems != null
+                ? copyItems(overrideItems, containerType.getSlots())
+                : getSpectatorContainerItems(
+                        containerType == ContainerType.MINECART ? (Entity) lootable : null,
+                        containerType != ContainerType.MINECART ? (BlockState) lootable : null,
+                        containerType,
+                        player
+                );
+        if (items == null) {
+            MessageUtils.sendSpectatorCantOpen(player);
+            return true;
+        }
+        new LootinGui(player, containerType, lootable, items, true).open();
+        return true;
+    }
+
+    /**
+     * Resolves a read-only snapshot of a Lootin container's contents for spectator viewing without generating
+     * loot, triggering refills, or mutating persistent container/player storage.
+     *
+     * @return cloned list of items to display, or {@code null} if the container has ungenerated loot
+     */
+    @Nullable
+    public static List<ItemStack> getSpectatorContainerItems(@Nullable Entity minecart, @Nullable BlockState block, @NotNull ContainerType type, @NotNull Player player) {
+        if (type == ContainerType.DOUBLE_CHEST && block != null && isDoubleChest(block)) {
+            DoubleChest doubleChest = getDoubleChest(block);
+            if (!(doubleChest.getLeftSide() instanceof Chest chestLeft) || !(doubleChest.getRightSide() instanceof Chest chestRight)) {
+                return null;
+            }
+            List<ItemStack> left = getSpectatorContainerItems(null, chestLeft, ContainerType.CHEST, player);
+            List<ItemStack> right = getSpectatorContainerItems(null, chestRight, ContainerType.CHEST, player);
+            if (left == null || right == null) {
+                return null;
+            }
+            List<ItemStack> chestContents = new ArrayList<>(left.size() + right.size());
+            chestContents.addAll(left);
+            chestContents.addAll(right);
+            return chestContents;
+        }
+
+        PersistentDataContainer data;
+        Inventory inventory;
+        Lootable lootable;
+        if (type == ContainerType.CHEST && block instanceof Chest chest) {
+            data = chest.getPersistentDataContainer();
+            inventory = chest.getBlockInventory();
+            lootable = chest;
+        } else if (type == ContainerType.BARREL && block instanceof Barrel barrel) {
+            data = barrel.getPersistentDataContainer();
+            inventory = barrel.getInventory();
+            lootable = barrel;
+        } else if (type == ContainerType.MINECART && minecart instanceof StorageMinecart tileCart) {
+            data = tileCart.getPersistentDataContainer();
+            inventory = tileCart.getInventory();
+            lootable = tileCart;
+        } else {
+            return null;
+        }
+
+        int slotCount = inventory != null ? inventory.getSize() : type.getSlots();
+
+        if (data.has(LConstants.STORAGE_DATA_KEY, DataType.UUID)) {
+            UUID containerId = data.get(LConstants.STORAGE_DATA_KEY, DataType.UUID);
+            if (containerId != null) {
+                LootinContainer lootinContainer = StorageConverterUtility.getContainerData(containerId);
+                PlayerLootData playerLootData = lootinContainer.getPlayerDataMap().get(player.getUniqueId());
+                if (playerLootData != null) {
+                    return copyItems(playerLootData.getItems(), slotCount);
+                }
+            }
+        }
+
+        NamespacedKey playerKey = Lootin.getKey(player.getUniqueId().toString());
+        if (data.has(playerKey, DataType.ITEM_STACK_ARRAY)) {
+            ItemStack[] items = data.get(playerKey, DataType.ITEM_STACK_ARRAY);
+            return copyItems(items != null ? Arrays.asList(items) : null, slotCount);
+        }
+        if (data.has(playerKey, PersistentDataType.STRING)) {
+            String serialized = data.get(playerKey, PersistentDataType.STRING);
+            return copyItems(serialized != null ? ItemSerializer.deserialize(serialized) : null, slotCount);
+        }
+
+        if (data.has(LConstants.DATA_KEY, DataType.ITEM_STACK_ARRAY)) {
+            ItemStack[] items = data.get(LConstants.DATA_KEY, DataType.ITEM_STACK_ARRAY);
+            return copyItems(items != null ? Arrays.asList(items) : null, slotCount);
+        }
+        if (data.has(LConstants.DATA_KEY, PersistentDataType.STRING)) {
+            String serialized = data.get(LConstants.DATA_KEY, PersistentDataType.STRING);
+            return copyItems(serialized != null ? ItemSerializer.deserialize(serialized) : null, slotCount);
+        }
+
+        if (inventory != null && !inventory.isEmpty()) {
+            return copyItems(Arrays.asList(inventory.getContents()), slotCount);
+        }
+
+        if (lootable.getLootTable() != null || data.has(LConstants.LOOTTABLE_KEY, PersistentDataType.STRING)) {
+            return null;
+        }
+
+        return new ArrayList<>(Collections.nCopies(slotCount, null));
+    }
+
+    private static List<ItemStack> copyItems(@Nullable List<ItemStack> source, int fallbackSlots) {
+        if (source == null) {
+            return new ArrayList<>(Collections.nCopies(fallbackSlots, null));
+        }
+        List<ItemStack> copy = new ArrayList<>(source.size());
+        for (ItemStack item : source) {
+            copy.add(item != null ? item.clone() : null);
+        }
+        return copy;
     }
 
     public static DoubleChest getDoubleChest(BlockState block){
